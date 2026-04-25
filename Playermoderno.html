@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DJ Player Full</title>
+
+<style>
+body {
+  margin: 0;
+  background: black;
+  overflow: hidden;
+  font-family: monospace;
+  color: #00ffcc;
+}
+
+canvas {
+  position: absolute;
+}
+
+/* playlist */
+.playlist {
+  position: fixed;
+  right: 10px;
+  top: 10px;
+  width: 180px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: rgba(0,0,0,0.6);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.song {
+  padding: 5px;
+  border-bottom: 1px solid #00ffcc33;
+  cursor: pointer;
+}
+
+.song.active {
+  background: #00ffcc44;
+}
+
+/* controles */
+.controls {
+  position: fixed;
+  bottom: 10px;
+  width: 100%;
+  text-align: center;
+}
+
+button {
+  padding: 8px;
+  margin: 3px;
+  border-radius: 6px;
+  border: none;
+  background: #00ffcc;
+}
+
+/* progress */
+.progress {
+  width: 80%;
+  height: 5px;
+  background: #333;
+  margin: 10px auto;
+}
+
+.progress-bar {
+  height: 100%;
+  background: #00ffcc;
+  width: 0%;
+}
+
+/* 🔥 oculto */
+.hidden {
+  display: none;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div class="playlist" id="playlistUI"></div>
+
+<div class="controls">
+  <button onclick="initAudio()">🔊 Ativar</button><br>
+  <input type="file" id="files" multiple accept="audio/*"><br>
+
+  <button onclick="prev()">⏮</button>
+  <button onclick="play()">▶</button>
+  <button onclick="pause()">⏸</button>
+  <button onclick="next()">⏭</button>
+
+  <div class="progress" onclick="seek(event)">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+
+  <!-- controles ocultos -->
+  <input id="bass" class="hidden" type="range" min="-20" max="20" value="5">
+  <input id="treble" class="hidden" type="range" min="-20" max="20" value="3">
+</div>
+
+<audio id="audio" playsinline></audio>
+
+<script>
+// 🎧 áudio
+const audio = document.getElementById("audio");
+
+let ctxAudio, analyser, source;
+let bassFilter, trebleFilter;
+let started = false;
+
+function initAudio() {
+  if (started) return;
+
+  ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+
+  analyser = ctxAudio.createAnalyser();
+  analyser.fftSize = 128;
+
+  bassFilter = ctxAudio.createBiquadFilter();
+  bassFilter.type = "lowshelf";
+  bassFilter.frequency.value = 200;
+  bassFilter.gain.value = 5;
+
+  trebleFilter = ctxAudio.createBiquadFilter();
+  trebleFilter.type = "highshelf";
+  trebleFilter.frequency.value = 3000;
+  trebleFilter.gain.value = 3;
+
+  source = ctxAudio.createMediaElementSource(audio);
+
+  source.connect(bassFilter);
+  bassFilter.connect(trebleFilter);
+  trebleFilter.connect(analyser);
+  analyser.connect(ctxAudio.destination);
+
+  ctxAudio.resume();
+  started = true;
+}
+
+// 🎵 playlist
+let playlist = [];
+let current = 0;
+
+document.getElementById("files").onchange = e => {
+  Array.from(e.target.files).forEach(file => {
+    playlist.push({
+      name: file.name,
+      url: URL.createObjectURL(file)
+    });
+  });
+  render();
+};
+
+function render() {
+  playlistUI.innerHTML = "";
+  playlist.forEach((s, i) => {
+    const div = document.createElement("div");
+    div.className = "song" + (i === current ? " active" : "");
+    div.innerText = s.name;
+    div.onclick = () => { current = i; load(); };
+    playlistUI.appendChild(div);
+  });
+}
+
+function load() {
+  audio.src = playlist[current].url;
+  play();
+  render();
+}
+
+function play() {
+  if (!started) return alert("Ativar som!");
+  audio.play();
+}
+
+function pause() {
+  audio.pause();
+}
+
+function next() {
+  current = (current + 1) % playlist.length;
+  load();
+}
+
+function prev() {
+  current = (current - 1 + playlist.length) % playlist.length;
+  load();
+}
+
+// ⏱️ progresso
+audio.ontimeupdate = () => {
+  let p = (audio.currentTime / audio.duration) * 100;
+  progressBar.style.width = p + "%";
+};
+
+function seek(e) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const x = e.touches ? e.touches[0].clientX : e.clientX;
+  const percent = (x - rect.left) / rect.width;
+  audio.currentTime = percent * audio.duration;
+}
+
+// 🎨 canvas
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+function resize() {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+}
+resize();
+window.onresize = resize;
+
+let data;
+
+function draw() {
+  ctx.fillStyle = "rgba(0,0,0,0.25)";
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  let avg = 30;
+
+  if (analyser) {
+    if (!data) data = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(data);
+    avg = data.reduce((a,b)=>a+b,0)/data.length;
+  }
+
+  // equalizador
+  let barWidth = canvas.width / 40;
+
+  for (let i = 0; i < 40; i++) {
+    let val = data ? data[i] : Math.random()*100;
+    let h = val * 2;
+
+    ctx.fillStyle = `rgb(0, ${val+100}, 255)`;
+    ctx.fillRect(i * barWidth, canvas.height - h, barWidth - 2, h);
+  }
+
+  // 🔊 alto-falante
+  let cx = canvas.width/2;
+  let cy = canvas.height/2;
+
+  let bass = data ? data[2] : avg;
+  let pulse = bass * 0.8;
+
+  ctx.fillStyle = "#111";
+  ctx.fillRect(cx-120, cy-160, 240, 320);
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 80, 0, Math.PI*2);
+  ctx.fillStyle = "#222";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 40 + pulse*0.3, 0, Math.PI*2);
+  ctx.fillStyle = "cyan";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 15 + pulse*0.2, 0, Math.PI*2);
+  ctx.fillStyle = "#00ffcc";
+  ctx.fill();
+
+  ctx.shadowColor = "#00ffff";
+  ctx.shadowBlur = 30 + pulse * 0.5;
+
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+
+</body>
+</html>
